@@ -3,6 +3,7 @@
     .venv\\Scripts\\python.exe scripts\\demo\\serve.py              # http://127.0.0.1:8765
     .venv\\Scripts\\python.exe scripts\\demo\\serve.py --testing    # also add the Eastfield handover examples
     .venv\\Scripts\\python.exe scripts\\demo\\serve.py --slow-ai    # Ask takes a few seconds, and can fail
+    .venv\\Scripts\\python.exe scripts\\demo\\serve.py --claude-code not-installed    # or signed-out
     .venv\\Scripts\\python.exe scripts\\demo\\serve.py --tz Etc/GMT-10 --port 8766
 
 It seeds a fresh SQLite database (scripts/demo/world.py) in a new temp folder, runs from that folder (so no .env is
@@ -115,6 +116,34 @@ def _slow_ai() -> str:
     return f"http://127.0.0.1:{azure.server_port}/openai/v1"
 
 
+def _claude_code(state: str) -> None:
+    """A stand-in for the person's Claude Code; nothing is started. From not-installed, the second look (Check again)
+    finds it, signed out. Sign in finishes after 2 seconds."""
+    import world
+
+    import saw.claude_code
+
+    demo = {"state": state, "looks": 0, "done": 0.0}
+
+    def status() -> dict:
+        demo["looks"] += 1
+        if demo["state"] == "not-installed" and demo["looks"] > 1:
+            demo["state"] = "signed-out"
+        if demo["done"] and time.monotonic() >= demo["done"]:
+            demo.update(state="signed-in", done=0.0)
+        signed_in = demo["state"] == "signed-in"
+        out = {"installed": demo["state"] != "not-installed", "loggedIn": signed_in,
+               "signInHere": True, "signingIn": bool(demo["done"])}
+        if signed_in:
+            out.update(authMethod="claude.ai", subscriptionType="pro", email=world.ME_EMAIL)
+        return out
+
+    saw.claude_code.status = status
+    saw.claude_code.sign_in = lambda: demo.update(done=time.monotonic() + 2)
+    saw.claude_code.cancel_sign_in = lambda: demo.update(done=0.0)
+    saw.claude_code.complete = lambda *a, **kw: {"output_text": '{"ok":true}'}
+
+
 def _stand_ins(slow_ai: bool = False) -> None:
     """Swap every outward-facing function for a local stand-in. Must run before api.main is imported."""
     import world
@@ -184,6 +213,8 @@ def main() -> None:
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--testing", action="store_true", help="add the Eastfield handover requests and email attachments")
     p.add_argument("--slow-ai", action="store_true", help="make Ask take a few seconds, as it does with a real AI model")
+    p.add_argument("--claude-code", default="signed-in", choices=["signed-in", "signed-out", "not-installed"],
+                   help="what the stand-in for Claude Code starts as")
     p.add_argument("--tz", help="IANA time zone for the app and the seed, e.g. Etc/GMT-10 (default: this device's)")
     p.add_argument("--keep", action="store_true", help="keep the temp folder (and its demo.db) on exit")
     p.add_argument("--stop-on-eof", action="store_true", help="stop cleanly when stdin closes (how shoot.py stops it)")
@@ -200,6 +231,7 @@ def main() -> None:
         if args.slow_ai:
             os.environ["SAW_LLM_BASE_URL"] = _slow_ai()
         _stand_ins(args.slow_ai)
+        _claude_code(args.claude_code)
         _refuse_real_data()
 
         import world

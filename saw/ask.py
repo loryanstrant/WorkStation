@@ -832,16 +832,21 @@ def run_agent(
         out = run_tool(s, name, args)
         steps.append({"tool": name, "args": args, "label": label.rstrip("…"),
                       "ms": int((time.monotonic() - started) * 1000)})
+        if settings._subscription != sub:  # switched or disconnected while it looked: send this provider nothing more
+            raise RuntimeError(PROVIDER_CHANGED)
         return out
 
-    # The Copilot SDK owns the tool loop. Give it only the same lookups as the Responses loop below.
+    # Providers with their own tool loop use the same lookup callback and session.
     sub = settings._subscription
-    if sub and sub.provider == "copilot" and call_model is _real_call_model:
+    if sub and sub.provider in ("copilot", "claude_code") and call_model is _real_call_model:
         from . import llm_call
 
         with llm_usage.task("ask", on_wait=on_wait):
             try:
-                resp = llm_call.subscribed(sub, {"input": items, "tools": tool_specs()}, lookup=lookup)
+                body = {"input": items, "tools": tool_specs(), "max_output_tokens": 6000}
+                if settings.llm_reasoning_effort:
+                    body["reasoning"] = {"effort": settings.llm_reasoning_effort}
+                resp = llm_call.subscribed(sub, body, lookup=lookup)
             except Exception:
                 llm_usage.record("ask", None, failed=True)
                 raise
@@ -850,7 +855,7 @@ def run_agent(
 
     for _round in range(MAX_TOOL_ROUNDS + 1):
         if settings._subscription != sub:
-            raise RuntimeError("The AI provider changed. Please ask again.")
+            raise RuntimeError(PROVIDER_CHANGED)
         with llm_usage.task("ask", on_wait=on_wait):
             resp = call_model(items)
         output = resp.get("output", []) or []
@@ -874,6 +879,7 @@ def run_agent(
 
 
 _real_call_model = call_model
+PROVIDER_CHANGED = "The AI provider changed. Please ask again."
 
 
 # ---------------------------------------------------------------- session helpers

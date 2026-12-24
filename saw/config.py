@@ -14,6 +14,10 @@ class Subscription:
     model: str
     credential: str = field(repr=False)  # protected token or a reference to a protected login
 
+    @property
+    def enabled(self) -> bool:
+        return bool(self.model and self.credential)
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="SAW_", env_file=".env", extra="ignore")
@@ -171,7 +175,7 @@ class Settings(BaseSettings):
     @property
     def llm_enabled(self) -> bool:
         if self._subscription:
-            return bool(self._subscription.model and self._subscription.credential)
+            return self._subscription.enabled
         return bool(self.llm_base_url and self.llm_api_key and self.llm_model)
 
     @field_validator("timezone")
